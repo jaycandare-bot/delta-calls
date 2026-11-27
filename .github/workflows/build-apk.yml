@@ -1,0 +1,79 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project files (keeps existing files)
+        run: flutter create --org com.parekhdesign --project-name delta_calls --platforms=android .
+
+      - name: Make sure INTERNET permission is present
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          if ! grep -q "android.permission.INTERNET" "$M"; then
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$M"
+          fi
+          grep -n "INTERNET" "$M"
+
+      - run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+        continue-on-error: true
+
+      - name: Unit tests
+        run: flutter test 2>&1 | tee test.log
+        continue-on-error: true
+
+      - name: Build release APK
+        run: |
+          set -o pipefail
+          flutter build apk --release 2>&1 | tee build.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delta-calls-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      # Publishes the APK (or the logs, if the build failed) as a GitHub Release,
+      # so it can be downloaded on a phone without signing in.
+      - name: Publish release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          FILES=""
+          for f in analyze.log test.log build.log; do
+            if [ -f "$f" ]; then FILES="$FILES $f"; fi
+          done
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          if [ -f "$APK" ]; then
+            cp "$APK" delta-calls.apk
+            gh release create "$TAG" delta-calls.apk $FILES \
+              --title "Delta Calls build ${{ github.run_number }}" \
+              --notes "Open this page on your phone, tap delta-calls.apk, then install it."
+          else
+            gh release create "$TAG" $FILES --prerelease \
+              --title "Build ${{ github.run_number }} failed (logs)" \
+              --notes "The build failed. See build.log."
+          fi
