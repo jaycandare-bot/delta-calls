@@ -8,13 +8,14 @@ import 'widgets.dart';
 
 String callAsText(TradeCall c) {
   final b = StringBuffer()
-    ..writeln('${c.sideText} ${c.symbol} (Delta India perpetual) - score ${c.score}/100 ${c.grade}')
+    ..writeln('${c.sideText} ${c.symbol} (Delta India perpetual, ${c.tf} entry) - score ${c.score}/100 ${c.grade}')
     ..writeln('Entry: ${fmtPrice(c.entry)}')
     ..writeln('Stop: ${fmtPrice(c.stop)} (-${c.stopPct.toStringAsFixed(2)}%)')
+    ..writeln(c.partialPlan ? 'Take 50% at: ${fmtPrice(c.partialAt)} (+1R), then stop to entry' : 'Plan: full position to target')
     ..writeln('Target: ${fmtPrice(c.target)} (${c.side == Side.long ? '+' : '-'}${c.targetPct.toStringAsFixed(1)}%)  R:R 1:${c.rr.toStringAsFixed(1)}')
     ..writeln('Why:');
   for (final s in c.sources) {
-    b.writeln('- ${s.info.name}: ${s.signal.note}');
+    b.writeln('- ${s.info.name} (${s.signal.tf}): ${s.signal.note}');
   }
   b.writeln('Not financial advice. Test on demo first.');
   return b.toString();
@@ -50,7 +51,8 @@ class _CallDetail extends StatelessWidget {
     final r = report;
     final isLong = c.side == Side.long;
     final notional = c.stopPct > 0 ? riskUsd / (c.stopPct / 100) : 0.0;
-    final otherReasons = c.reasons.where((x) => !c.sources.any((s) => x.startsWith('${s.info.name}:'))).toList();
+    final otherReasons =
+        c.reasons.where((x) => !c.sources.any((s) => x.startsWith('${s.info.name} (${s.signal.tf}):'))).toList();
 
     return ListView(
       controller: controller,
@@ -82,7 +84,7 @@ class _CallDetail extends StatelessWidget {
             runSpacing: 6,
             children: [
               Pill('Now ${fmtPrice(c.price)}', color: AppColors.text, bg: AppColors.card2),
-              Pill('Signal ${fmtAgo(c.hoursAgo)}', color: AppColors.muted, bg: AppColors.card2, icon: Icons.schedule),
+              Pill('${c.tf} signal ${fmtAgo(c.ageMin)}', color: AppColors.muted, bg: AppColors.card2, icon: Icons.schedule),
               if (c.isSniper) const Pill('SNIPER', color: AppColors.amber, bg: AppColors.amberBg, icon: Icons.gps_fixed),
               Pill('${c.movedPct >= 0 ? '+' : ''}${c.movedPct.toStringAsFixed(2)}% from entry',
                   color: c.movedPct >= 0 ? AppColors.green : AppColors.red,
@@ -124,7 +126,9 @@ class _CallDetail extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: Text(
-            'Reward : risk = 1 : ${c.rr.toStringAsFixed(1)}. ${c.hoursAgo == 0 ? 'Signal fired on the last closed 1h candle.' : 'Signal fired ${fmtAgo(c.hoursAgo)}; check price is still near the entry.'}',
+            c.partialPlan
+                ? 'Plan: close half at ${fmtPrice(c.partialAt)} (+1R), then move the stop to entry and let the rest run to the target. Full reward : risk = 1 : ${c.rr.toStringAsFixed(1)}.'
+                : 'Plan: hold the full position to the target or the stop. Reward : risk = 1 : ${c.rr.toStringAsFixed(1)}.',
             style: bodyText,
           ),
         ),
@@ -136,7 +140,10 @@ class _CallDetail extends StatelessWidget {
               StatRow('Margin at 5x', fmtUsd(notional / 5)),
               StatRow('Margin at 10x', fmtUsd(notional / 10)),
               StatRow('Loss if stopped', '-\$${riskUsd.toStringAsFixed(0)}', color: AppColors.red),
-              StatRow('Profit at target', '+\$${(riskUsd * c.rr).toStringAsFixed(0)}', color: AppColors.green),
+              if (c.partialPlan)
+                StatRow('Profit if +1R then breakeven', '+\$${(riskUsd * 0.5).toStringAsFixed(0)}', color: AppColors.green),
+              StatRow('Profit at target', '+\$${(riskUsd * (c.partialPlan ? 0.5 + 0.5 * c.rr : c.rr)).toStringAsFixed(0)}',
+                  color: AppColors.green),
             ],
           ),
         ),
@@ -148,14 +155,14 @@ class _CallDetail extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(child: Text(s.info.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text))),
+                    Expanded(child: Text('${s.info.name} (${s.signal.tf})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text))),
                     Pill(s.info.family, color: AppColors.blue, bg: AppColors.blueBg, size: 10.5),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(s.signal.note, style: bodyText),
                 const SizedBox(height: 8),
-                _StatsLine(s.stats, c.targetPct),
+                _StatsLine(s.stats, c.targetPct, c.partialPlan),
               ],
             ),
           ),
@@ -255,7 +262,8 @@ class _CallDetail extends StatelessWidget {
 class _StatsLine extends StatelessWidget {
   final StratStats st;
   final double targetPct;
-  const _StatsLine(this.st, this.targetPct);
+  final bool safePlan;
+  const _StatsLine(this.st, this.targetPct, this.safePlan);
 
   @override
   Widget build(BuildContext context) {
@@ -272,7 +280,7 @@ class _StatsLine extends StatelessWidget {
             child: Text(
               st.n == 0
                   ? 'Backtest: no past trades on Delta yet'
-                  : 'Backtest: ${st.n} trades, ${(st.winRate * 100).toStringAsFixed(0)}% hit ${targetPct.toStringAsFixed(0)}%, avg ${fmtR(st.avgR)} - ${st.verdict}',
+                  : 'Backtest: ${st.n} trades, ${(st.winRate * 100).toStringAsFixed(0)}% ${safePlan ? 'reached +1R' : 'hit ${targetPct.toStringAsFixed(0)}%'}, avg ${fmtR(st.avgR)} - ${st.verdict}',
               style: TextStyle(color: col, fontSize: 12.5, fontWeight: FontWeight.w600),
             ),
           ),

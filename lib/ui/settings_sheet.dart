@@ -15,6 +15,8 @@ Future<bool> showSettingsSheet(BuildContext context, AppSettings s) async {
   var risk = s.riskUsd;
   var shorts = s.params.includeShorts;
   var proven = s.params.onlyProven;
+  var use15 = s.params.use15m;
+  var plan = s.params.plan;
 
   final saved = await showModalBottomSheet<bool>(
     context: context,
@@ -48,6 +50,14 @@ Future<bool> showSettingsSheet(BuildContext context, AppSettings s) async {
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
             children: [
               const Text('Scanner settings', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.text)),
+              const SizedBox(height: 18),
+              _label('Trade plan', plan == 1 ? 'Safe' : 'Full'),
+              const SizedBox(height: 6),
+              chips<int>(const [1, 0], plan, (v) => v == 1 ? 'Safe: 50% at +1R, stop to entry' : 'Full: all to target',
+                  (v) => plan = v),
+              const SizedBox(height: 4),
+              const Text('Safe wins more often (it only needs +1R). Full makes more per winner. The Strategies tab shows the numbers for the plan you pick.',
+                  style: mutedSmall),
               const SizedBox(height: 18),
               _label('Minimum call score', '${minScore.round()}'),
               Slider(
@@ -92,6 +102,13 @@ Future<bool> showSettingsSheet(BuildContext context, AppSettings s) async {
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('15m sniper entries', style: TextStyle(color: AppColors.text)),
+                subtitle: const Text('Also scan 15m candles, only in the direction of the 4h trend. First scan downloads more data.', style: mutedSmall),
+                value: use15,
+                onChanged: (v) => setLocal(() => use15 = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Show SHORT calls', style: TextStyle(color: AppColors.text)),
                 subtitle: const Text('Turn off to see LONG calls only', style: mutedSmall),
                 value: shorts,
@@ -128,6 +145,8 @@ Future<bool> showSettingsSheet(BuildContext context, AppSettings s) async {
   s.riskUsd = risk;
   s.params.includeShorts = shorts;
   s.params.onlyProven = proven;
+  s.params.use15m = use15;
+  s.params.plan = plan;
   await s.save();
   return true;
 }

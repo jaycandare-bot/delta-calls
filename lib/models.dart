@@ -96,7 +96,9 @@ class Signal {
   final double volRatio; // volume of the bar vs its 48h average
   final int htf; // 4h trend at the time (+1 up, -1 down, 0 mixed)
   final int btc; // BTC 4h trend at the time
-  final double rsi; // 1h RSI at the bar
+  final double rsi; // RSI at the bar
+  final String tf; // '1h' or '15m'
+  final int barSec; // 3600 or 900
 
   const Signal({
     required this.strategy,
@@ -110,6 +112,8 @@ class Signal {
     required this.htf,
     required this.btc,
     required this.rsi,
+    this.tf = '1h',
+    this.barSec = 3600,
   });
 
   double get stopPct => (entry - stop).abs() / entry * 100;
@@ -172,7 +176,10 @@ class TradeCall {
   final double stopPct;
   final double targetPct;
   final double rr; // reward : risk
-  final int hoursAgo; // how many closed 1h bars ago the main signal fired
+  final int ageMin; // minutes since the main signal candle closed
+  final String tf; // timeframe of the main signal
+  final bool partialPlan; // true = take 50% at +1R and move stop to entry
+  final double partialAt; // price of +1R
   final List<CallSource> sources;
   final List<String> reasons;
   final List<String> warnings;
@@ -188,7 +195,10 @@ class TradeCall {
     required this.stopPct,
     required this.targetPct,
     required this.rr,
-    required this.hoursAgo,
+    required this.ageMin,
+    required this.tf,
+    required this.partialPlan,
+    required this.partialAt,
     required this.sources,
     required this.reasons,
     required this.warnings,
@@ -203,7 +213,7 @@ class TradeCall {
   }
 
   /// Tight stop relative to the target.
-  bool get isSniper => rr >= 3;
+  bool get isSniper => rr >= 3 || tf == '15m';
 
   /// How far price has moved from the entry, in % (positive = in profit).
   double get movedPct {

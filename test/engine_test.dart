@@ -67,7 +67,12 @@ void main() {
         expect(sg.stopPct, lessThanOrEqualTo(6.0001));
         expect(sg.stopPct, greaterThanOrEqualTo(0.2499));
         final res = simulate(s, sg, ScanParams());
-        if (res != null) expect(res.r, greaterThan(-1.5));
+        if (res != null) {
+          expect(res.full.r, greaterThan(-1.5));
+          expect(res.safe.r, greaterThan(-1.5));
+          // safe plan never loses more than the full plan on the same trade
+          if (res.full.loss) expect(res.safe.loss, isTrue);
+        }
       }
     }
   });
@@ -102,10 +107,26 @@ void main() {
       oiUsd: 1e6,
     );
     final p = ScanParams();
-    final a = analyzeCoin(t, bars, now, const {}, p);
+    final bars15 = [
+      for (var i = 0; i < 2000; i++)
+        Candle(bars.last.time + 3600 - (2000 - i) * 900, bars[1000 + i ~/ 4].open, bars[1000 + i ~/ 4].high,
+            bars[1000 + i ~/ 4].low, bars[1000 + i ~/ 4].close, 500)
+    ];
+    final a = analyzeCoin(t, bars, bars15, now, const {}, p);
     expect(a, isNotNull);
     expect(a!.report.chart.length, greaterThan(10));
     // should never throw, call may or may not exist
-    buildCall(a.report, a.stats, p, 0);
+    buildCall(a.report, a.stats, p, 0, now);
+  });
+
+  test('15m strategies respect the 4h trend gate', () {
+    final bars = randomWalk(2000, 11);
+    final s = CoinSeries.build(bars, barSec: 900, htfSec: 3600);
+    final upOnly = <int, int>{for (final b in bars) hourKey(b.time, 900): 1};
+    final sigs = runStrategies(s, const {}, 6, tf: '15m', gate: upOnly, only: k15mStrategies);
+    for (final sg in sigs) {
+      expect(sg.side, Side.long);
+      expect(sg.tf, '15m');
+    }
   });
 }

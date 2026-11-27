@@ -8,6 +8,7 @@ const int pivotK = 3;
 /// Index i always refers to the i-th closed 1h bar.
 class CoinSeries {
   final List<Candle> b;
+  final int barSec; // 3600 for 1h bars, 900 for 15m bars
   final List<double> o, h, l, c, v;
   final List<double> ema20, ema50, ema200, rsi14, atr14, bbw, bbPct, volAvg;
 
@@ -25,6 +26,7 @@ class CoinSeries {
 
   CoinSeries._({
     required this.b,
+    required this.barSec,
     required this.o,
     required this.h,
     required this.l,
@@ -55,7 +57,9 @@ class CoinSeries {
 
   int get n => b.length;
 
-  factory CoinSeries.build(List<Candle> bars) {
+  /// [barSec] is the bar size, [htfSec] the higher timeframe used for the
+  /// trend filter (1h bars -> 4h trend, 15m bars -> 1h trend).
+  factory CoinSeries.build(List<Candle> bars, {int barSec = 3600, int htfSec = 14400}) {
     final n = bars.length;
     final o = <double>[for (final x in bars) x.open];
     final h = <double>[for (final x in bars) x.high];
@@ -79,7 +83,7 @@ class CoinSeries {
     }
 
     // 4h bars
-    final b4 = resample(bars, 14400);
+    final b4 = resample(bars, htfSec);
     final c4 = <double>[for (final x in b4) x.close];
     final e20h4 = ema(c4, 20);
     final e50h4 = ema(c4, 50);
@@ -91,13 +95,13 @@ class CoinSeries {
     final htf = List<int>.filled(n, 0);
     var k = -1;
     for (var i = 0; i < n; i++) {
-      final end = bars[i].time + 3600;
-      while (k + 1 < b4.length && b4[k + 1].time + 14400 <= end) {
+      final end = bars[i].time + barSec;
+      while (k + 1 < b4.length && b4[k + 1].time + htfSec <= end) {
         k++;
       }
       k4[i] = k;
       if (k >= 0) {
-        closes4h[i] = b4[k].time + 14400 == end;
+        closes4h[i] = b4[k].time + htfSec == end;
         final cc = c4[k];
         final a = e20h4[k];
         final z = e50h4[k];
@@ -141,6 +145,7 @@ class CoinSeries {
 
     return CoinSeries._(
       b: bars,
+      barSec: barSec,
       o: o,
       h: h,
       l: l,

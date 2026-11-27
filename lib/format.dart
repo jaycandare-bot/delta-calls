@@ -30,10 +30,12 @@ String fmtClock(DateTime t) {
   return '$h:$m';
 }
 
-String fmtAgo(int hours) {
-  if (hours <= 0) return 'last candle';
-  if (hours == 1) return '1h ago';
-  return '${hours}h ago';
+String fmtAgo(int minutes) {
+  if (minutes < 2) return 'just now';
+  if (minutes < 60) return '${minutes}m ago';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  return m == 0 ? '${h}h ago' : '${h}h ${m}m ago';
 }
 
 String trendText(int t) => t > 0 ? 'Uptrend' : (t < 0 ? 'Downtrend' : 'Mixed');

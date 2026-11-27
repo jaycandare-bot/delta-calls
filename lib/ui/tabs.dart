@@ -163,7 +163,7 @@ class CallCard extends StatelessWidget {
                   children: [
                     Text(c.symbol, style: titleText, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 2),
-                    Text('${fmtPrice(c.price)}  -  ${fmtAgo(c.hoursAgo)}', style: numStyle(size: 12, color: AppColors.muted, weight: FontWeight.w500)),
+                    Text('${fmtPrice(c.price)}  -  ${c.tf} signal ${fmtAgo(c.ageMin)}', style: numStyle(size: 12, color: AppColors.muted, weight: FontWeight.w500)),
                   ],
                 ),
               ),
@@ -192,7 +192,7 @@ class CallCard extends StatelessWidget {
               if (c.isSniper) const Pill('SNIPER', color: AppColors.amber, bg: AppColors.amberBg, icon: Icons.gps_fixed),
               Pill('R:R 1:${c.rr.toStringAsFixed(1)}', color: AppColors.text, bg: AppColors.card2),
               for (final s in c.sources)
-                Pill(s.info.name,
+                Pill('${s.info.name} ${s.signal.tf}',
                     color: s.stats.hasEdge ? AppColors.green : AppColors.blue,
                     bg: s.stats.hasEdge ? AppColors.greenBg : AppColors.blueBg,
                     icon: s.stats.hasEdge ? Icons.verified : null),
@@ -319,13 +319,16 @@ class StrategiesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final list = List<StrategyInfo>.from(kStrategies);
     double sortKey(StrategyInfo s) {
-      final st = result.statsBoth(s.id);
+      final st = result.statsAll(s.id);
       return st.reliable ? st.avgR : -9.0;
     }
 
     list.sort((a, b) => sortKey(b).compareTo(sortKey(a)));
     final proven = kStrategies.where((s) =>
-        result.stats(s.id, Side.long).hasEdge || result.stats(s.id, Side.short).hasEdge).length;
+        result.stats(s.id, Side.long, '1h').hasEdge ||
+        result.stats(s.id, Side.short, '1h').hasEdge ||
+        result.stats(s.id, Side.long, '15m').hasEdge ||
+        result.stats(s.id, Side.short, '15m').hasEdge).length;
 
     return RefreshIndicator(
       color: AppColors.green,
@@ -342,10 +345,11 @@ class StrategiesTab extends StatelessWidget {
                 const Text('Live backtest on Delta data', style: titleText),
                 const SizedBox(height: 6),
                 Text(
-                  '${result.totalTrades} past signals on ${result.scanned} coins over the last ~80 days of 1h candles. '
-                  'A trade wins if price hits +${targetPct.toStringAsFixed(0)}% before the stop within 4 days; '
-                  'otherwise it is closed at the stop or after 4 days. Fees of 0.1% are included. '
-                  'If stop and target are inside the same candle it is counted as a loss.',
+                  '${result.totalTrades} past signals on ${result.scanned} coins: ~80 days of 1h candles'
+                  '${result.use15m ? ' and ~20 days of 15m candles (15m entries only taken with the 4h trend)' : ''}. '
+                  '${result.plan == 1 ? 'Trade plan SAFE: half is closed at +1R and the stop moves to entry; the rest runs to +${targetPct.toStringAsFixed(0)}%. "Win" = reached +1R.' : 'Trade plan FULL: the whole position runs to +${targetPct.toStringAsFixed(0)}% or the stop. "Win" = hit the target.'} '
+                  'Trades close after 4 days at the latest. Fees of 0.1% are included. '
+                  'If the stop and a profit level are inside the same candle it is counted as a loss.',
                   style: bodyText,
                 ),
                 const SizedBox(height: 10),
@@ -386,9 +390,15 @@ class _StrategyCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(info.about, style: const TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.35)),
           const SizedBox(height: 10),
-          _SideStats(Side.long, result.stats(info.id, Side.long)),
+          _SideStats(Side.long, '1h', result.stats(info.id, Side.long, '1h')),
           const SizedBox(height: 6),
-          _SideStats(Side.short, result.stats(info.id, Side.short)),
+          _SideStats(Side.short, '1h', result.stats(info.id, Side.short, '1h')),
+          if (result.use15m && k15mStrategies.contains(info.id)) ...[
+            const SizedBox(height: 6),
+            _SideStats(Side.long, '15m', result.stats(info.id, Side.long, '15m')),
+            const SizedBox(height: 6),
+            _SideStats(Side.short, '15m', result.stats(info.id, Side.short, '15m')),
+          ],
         ],
       ),
     );
@@ -397,8 +407,9 @@ class _StrategyCard extends StatelessWidget {
 
 class _SideStats extends StatelessWidget {
   final Side side;
+  final String tf;
   final StratStats st;
-  const _SideStats(this.side, this.st);
+  const _SideStats(this.side, this.tf, this.st);
 
   @override
   Widget build(BuildContext context) {
@@ -409,8 +420,8 @@ class _SideStats extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 52,
-            child: Text(sideLabel(side),
+            width: 68,
+            child: Text('${sideLabel(side)} $tf',
                 style: TextStyle(color: sideColor(side), fontSize: 12, fontWeight: FontWeight.w800)),
           ),
           Expanded(child: _cell('Trades', '${st.n}')),

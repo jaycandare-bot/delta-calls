@@ -72,6 +72,8 @@ class ScanResult {
   final Ticker? btc;
   final int failed;
   final int scanned;
+  final int plan; // trade plan used for the stats
+  final bool use15m;
 
   const ScanResult({
     required this.at,
@@ -83,22 +85,28 @@ class ScanResult {
     required this.btc,
     required this.failed,
     required this.scanned,
+    required this.plan,
+    required this.use15m,
   });
 
-  StratStats stats(String strategy, Side side) => pooled[statsKey(strategy, side)] ?? StratStats();
+  StratStats stats(String strategy, Side side, String tf) =>
+      pooled[statsKey(strategy, side, tf, plan)] ?? StratStats();
 
-  StratStats statsBoth(String strategy) {
+  /// Both sides and both timeframes together.
+  StratStats statsAll(String strategy) {
     final s = StratStats();
-    s.merge(stats(strategy, Side.long));
-    s.merge(stats(strategy, Side.short));
+    for (final tf in const ['1h', '15m']) {
+      s.merge(stats(strategy, Side.long, tf));
+      s.merge(stats(strategy, Side.short, tf));
+    }
     return s;
   }
 
   int get totalTrades {
     var t = 0;
-    for (final s in pooled.values) {
-      t += s.n;
-    }
+    pooled.forEach((k, v) {
+      if (k.endsWith('-$plan')) t += v.n;
+    });
     return t;
   }
 }
@@ -110,22 +118,23 @@ class Scanner {
   final Map<String, List<Candle>> _cache = {};
   final _DiskCache _disk = _DiskCache();
 
-  static const int _hours = 1999; // Delta returns max 2000 candles per call
+  static const int _bars = 1999; // Delta returns max 2000 candles per call
 
   /// Full history on the first scan, then only the newest candles.
-  Future<List<Candle>> _history(String symbol, int nowSec) async {
-    var cached = _cache[symbol];
-    cached ??= await _disk.read(symbol);
-    if (cached == null || cached.isEmpty || cached.last.time < nowSec - 1000 * 3600) {
-      final fresh = await api.candles(symbol, '1h', nowSec - _hours * 3600, nowSec);
-      _cache[symbol] = fresh;
-      await _disk.write(symbol, fresh);
+  Future<List<Candle>> _history(String symbol, int nowSec, {String res = '1h', int barSec = 3600}) async {
+    final key = res == '1h' ? symbol : '${symbol}_$res';
+    var cached = _cache[key];
+    cached ??= await _disk.read(key);
+    if (cached == null || cached.isEmpty || cached.last.time < nowSec - 1000 * barSec) {
+      final fresh = await api.candles(symbol, res, nowSec - _bars * barSec, nowSec);
+      _cache[key] = fresh;
+      await _disk.write(key, fresh);
       return fresh;
     }
-    final from = cached.last.time - 3 * 3600;
-    final add = await api.candles(symbol, '1h', from, nowSec);
+    final from = cached.last.time - 3 * barSec;
+    final add = await api.candles(symbol, res, from, nowSec);
     if (add.isEmpty) {
-      _cache[symbol] = cached;
+      _cache[key] = cached;
       return cached;
     }
     final firstNew = add.first.time;
@@ -134,11 +143,11 @@ class Scanner {
         if (c.time < firstNew) c,
       ...add,
     ];
-    final cut = nowSec - 2000 * 3600;
+    final cut = nowSec - 2000 * barSec;
     merged.removeWhere((c) => c.time < cut);
     final grew = merged.isNotEmpty && merged.last.time != cached.last.time;
-    _cache[symbol] = merged;
-    if (grew) await _disk.write(symbol, merged); // only when a new hour arrived
+    _cache[key] = merged;
+    if (grew) await _disk.write(key, merged); // only when a new candle arrived
     return merged;
   }
 
@@ -192,7 +201,10 @@ class Scanner {
         final t = universe[next++];
         try {
           final raw = await _history(t.symbol, nowSec);
-          final a = analyzeCoin(t, raw, nowSec, btcMap, p);
+          final raw15 = p.use15m
+              ? await _history(t.symbol, nowSec, res: '15m', barSec: 900)
+              : const <Candle>[];
+          final a = analyzeCoin(t, raw, raw15, nowSec, btcMap, p);
           if (a != null) {
             reports.add(a.report);
             a.stats.forEach((k, v) {
@@ -211,7 +223,7 @@ class Scanner {
 
     final calls = <TradeCall>[];
     for (final r in reports) {
-      r.call = buildCall(r, pooled, p, btcNow);
+      r.call = buildCall(r, pooled, p, btcNow, nowSec);
       final c = r.call;
       if (c != null) calls.add(c);
     }
@@ -227,6 +239,8 @@ class Scanner {
       btc: btc,
       failed: failed,
       scanned: reports.length,
+      plan: p.plan,
+      use15m: p.use15m,
     );
   }
 }

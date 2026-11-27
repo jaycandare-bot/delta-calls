@@ -239,8 +239,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return const EmptyState(
         icon: Icons.radar,
         title: 'Scanning every Delta India perpetual',
-        body: 'The first scan downloads about 80 days of 1h candles per coin and backtests 12 strategies. '
-            'It takes a minute; later scans only fetch new candles and are much faster.',
+        body: 'The first scan downloads 80 days of 1h and 20 days of 15m candles per coin and backtests every strategy. '
+            'It takes a couple of minutes; later scans only fetch new candles and are much faster.',
       );
     }
 

@@ -58,15 +58,26 @@ String fmtLevel(double p) {
   return p.toStringAsFixed(7);
 }
 
+/// Strategies that also run on 15m candles (sniper entries).
+const Set<String> k15mStrategies = {
+  'sweep', 'ob', 'fvg', 'ote', 'squeeze', 'ignition', 'pullback', 'divergence', 'flag', 'double',
+};
+
+/// Open time of the last closed 1h bar when a bar of [barSec] that opened at
+/// [t] closes. For 1h bars this is t itself.
+int hourKey(int t, int barSec) => ((t + barSec) ~/ 3600) * 3600 - 3600;
+
 /// Collects signals and applies the common filters.
 class _Emitter {
   final CoinSeries s;
   final Map<int, int> btcMap;
   final double maxStopPct;
+  final String tf;
+  final Map<int, int>? gate; // 4h trend by hour; 15m signals must agree with it
   final List<Signal> out = [];
   final Map<String, int> _last = {};
 
-  _Emitter(this.s, this.btcMap, this.maxStopPct);
+  _Emitter(this.s, this.btcMap, this.maxStopPct, this.tf, this.gate);
 
   void emit(String id, Side side, int i, double stop, String note) {
     final entry = s.c[i];
@@ -79,6 +90,13 @@ class _Emitter {
     if (strategyById(id).trendFollowing) {
       if (side == Side.long && htf < 0) return;
       if (side == Side.short && htf > 0) return;
+    }
+    final hk = hourKey(s.b[i].time, s.barSec);
+    final g = gate;
+    if (g != null) {
+      final trend4h = g[hk] ?? 0;
+      if (side == Side.long && trend4h != 1) return;
+      if (side == Side.short && trend4h != -1) return;
     }
     final key = '$id-${side.name}';
     final prev = _last[key];
@@ -94,31 +112,36 @@ class _Emitter {
       note: note,
       volRatio: s.volRatio(i),
       htf: htf,
-      btc: btcMap[s.b[i].time] ?? 0,
+      btc: btcMap[hk] ?? 0,
       rsi: s.rsi14[i],
+      tf: tf,
+      barSec: s.barSec,
     ));
   }
 }
 
-/// Minimum number of closed 1h bars before any strategy runs.
+/// Minimum number of closed bars before any strategy runs.
 const int kWarmup = 210;
 
-/// Runs all strategies over the whole history of one coin.
-List<Signal> runStrategies(CoinSeries s, Map<int, int> btcMap, double maxStopPct) {
-  final e = _Emitter(s, btcMap, maxStopPct);
+/// Runs the strategies over the whole history of one coin.
+/// For 15m: pass tf '15m', the 4h trend [gate] and [only] = k15mStrategies.
+List<Signal> runStrategies(CoinSeries s, Map<int, int> btcMap, double maxStopPct,
+    {String tf = '1h', Map<int, int>? gate, Set<String>? only}) {
+  final e = _Emitter(s, btcMap, maxStopPct, tf, gate);
   if (s.n < kWarmup + 20) return e.out;
-  _sweep(s, e);
-  _orderBlock(s, e);
-  _fvg(s, e);
-  _ote(s, e);
-  _spring(s, e);
-  _donchian(s, e);
-  _squeeze(s, e);
-  _ignition(s, e);
-  _pullback(s, e);
-  _divergence(s, e);
-  _flag(s, e);
-  _double(s, e);
+  bool on(String id) => only == null || only.contains(id);
+  if (on('sweep')) _sweep(s, e);
+  if (on('ob')) _orderBlock(s, e);
+  if (on('fvg')) _fvg(s, e);
+  if (on('ote')) _ote(s, e);
+  if (on('spring')) _spring(s, e);
+  if (on('donchian')) _donchian(s, e);
+  if (on('squeeze')) _squeeze(s, e);
+  if (on('ignition')) _ignition(s, e);
+  if (on('pullback')) _pullback(s, e);
+  if (on('divergence')) _divergence(s, e);
+  if (on('flag')) _flag(s, e);
+  if (on('double')) _double(s, e);
   e.out.sort((a, b) => a.index.compareTo(b.index));
   return e.out;
 }
@@ -492,11 +515,11 @@ void _ignition(CoinSeries s, _Emitter e) {
     final body = s.c[i] - s.o[i];
     if (body >= 1.2 * a && (s.c[i] - s.l[i]) >= 0.75 * range) {
       e.emit('ignition', Side.long, i, s.l[i] - 0.1 * a,
-          'Quiet day, then a ${vr.toStringAsFixed(1)}x volume candle closing near its high');
+          'Quiet period, then a ${vr.toStringAsFixed(1)}x volume candle closing near its high');
     }
     if (-body >= 1.2 * a && (s.h[i] - s.c[i]) >= 0.75 * range) {
       e.emit('ignition', Side.short, i, s.h[i] + 0.1 * a,
-          'Quiet day, then a ${vr.toStringAsFixed(1)}x volume candle closing near its low');
+          'Quiet period, then a ${vr.toStringAsFixed(1)}x volume candle closing near its low');
     }
   }
 }
