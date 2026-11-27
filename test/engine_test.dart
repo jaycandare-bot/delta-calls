@@ -70,8 +70,8 @@ void main() {
         if (res != null) {
           expect(res.full.r, greaterThan(-1.5));
           expect(res.safe.r, greaterThan(-1.5));
-          // safe plan never loses more than the full plan on the same trade
-          if (res.full.loss) expect(res.safe.loss, isTrue);
+          // stopped before +1R means the full plan was stopped too
+          if (res.safe.loss) expect(res.full.loss, isTrue);
         }
       }
     }
